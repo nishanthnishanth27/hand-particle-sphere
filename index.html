@@ -1,0 +1,630 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Particle Sphere — Hand Control</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,wght@0,300;0,500;1,400&family=JetBrains+Mono:wght@300;400;500&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --bg:#08080a;
+    --panel:rgba(255,255,255,0.03);
+    --line:rgba(255,255,255,0.09);
+    --ink:#eae7e0;
+    --dim:#6d6d72;
+    --accent: #38bdf8;
+  }
+  *{ box-sizing:border-box; }
+  html,body{
+    margin:0; padding:0; width:100%; height:100%;
+    background:var(--bg); color:var(--ink);
+    font-family:'JetBrains Mono', monospace;
+    overflow:hidden;
+    -webkit-font-smoothing:antialiased;
+  }
+
+  #webcam{
+    position:fixed; inset:0; width:100%; height:100%;
+    object-fit:cover; transform:scaleX(-1);
+    opacity:0; filter:brightness(0.55) saturate(1.1);
+    transition:opacity .6s ease;
+    z-index:0; pointer-events:none;
+  }
+  #webcam.bg-visible{ opacity:1; }
+
+  #scene{
+    position:fixed; inset:0; width:100%; height:100%; z-index:1; display:block;
+  }
+  #ui-canvas{
+    position:fixed; inset:0; width:100%; height:100%; z-index:2; pointer-events:none; display:block;
+  }
+
+  /* vignette so particles read clearly over any background */
+  #vignette{
+    position:fixed; inset:0; z-index:1; pointer-events:none;
+    background:radial-gradient(ellipse at center, rgba(0,0,0,0) 35%, rgba(8,8,10,0.55) 100%);
+  }
+
+  .hud{ position:fixed; z-index:5; }
+
+  header.hud{
+    top:0; left:0; padding:34px 0 0 40px;
+    display:flex; flex-direction:column; gap:4px;
+  }
+  .eyebrow{
+    font-size:10px; letter-spacing:0.28em; text-transform:uppercase;
+    color:var(--dim); font-weight:400;
+  }
+  h1{
+    margin:0; font-family:'Fraunces', serif; font-weight:300; font-style:normal;
+    font-size:30px; letter-spacing:0.01em; color:var(--ink);
+    display:flex; align-items:baseline; gap:10px;
+  }
+  h1 em{
+    font-style:italic; font-weight:400; color:var(--accent-live, var(--accent));
+    transition:color .5s ease;
+  }
+
+  #toggle-bg{
+    top:38px; right:40px;
+    background:transparent; color:var(--dim);
+    border:1px solid var(--line); border-radius:999px;
+    padding:10px 18px; font-family:'JetBrains Mono', monospace;
+    font-size:11px; letter-spacing:0.08em; text-transform:uppercase;
+    cursor:pointer; transition:all .25s ease;
+  }
+  #toggle-bg:hover{ color:var(--ink); border-color:rgba(255,255,255,0.3); }
+  #toggle-bg.active{ color:var(--bg); background:var(--ink); border-color:var(--ink); }
+
+  #status{
+    bottom:32px; left:40px; font-size:11px; letter-spacing:0.03em;
+    color:var(--dim); display:flex; flex-direction:column; gap:6px; min-width:220px;
+  }
+  #status .row{ display:flex; align-items:center; gap:10px; }
+  #status .k{ color:var(--dim); width:78px; display:inline-block; text-transform:uppercase; font-size:9px; letter-spacing:0.14em; }
+  #status .v{ color:var(--ink); }
+  .dot{ width:6px; height:6px; border-radius:50%; background:var(--dim); display:inline-block; transition:background .2s ease, box-shadow .2s ease; }
+  .dot.live{ background:var(--accent-live, var(--accent)); box-shadow:0 0 8px var(--accent-live, var(--accent)); }
+
+  #hint{
+    bottom:32px; right:40px; max-width:230px; text-align:right;
+    font-size:10.5px; line-height:1.7; color:var(--dim); letter-spacing:0.01em;
+  }
+  #hint b{ color:var(--ink); font-weight:500; }
+
+  #permission{
+    position:fixed; inset:0; z-index:10; background:var(--bg);
+    display:flex; align-items:center; justify-content:center; flex-direction:column; gap:18px;
+    text-align:center; padding:24px;
+  }
+  #permission h2{ font-family:'Fraunces', serif; font-weight:300; font-size:26px; margin:0; color:var(--ink); }
+  #permission p{ color:var(--dim); font-size:12.5px; max-width:340px; line-height:1.7; margin:0; }
+  #permission button{
+    margin-top:8px; background:var(--ink); color:var(--bg); border:none; border-radius:999px;
+    padding:13px 26px; font-family:'JetBrains Mono', monospace; font-size:12px; letter-spacing:0.06em;
+    cursor:pointer; text-transform:uppercase;
+  }
+  #permission.hidden{ display:none; }
+  #permission .err{ color:#ff6b5a; font-size:11.5px; }
+
+  @media (max-width:640px){
+    header.hud{ padding:22px 0 0 20px; }
+    h1{ font-size:22px; }
+    #toggle-bg{ top:24px; right:20px; padding:8px 14px; font-size:10px; }
+    #status{ left:20px; bottom:20px; }
+    #hint{ display:none; }
+  }
+</style>
+</head>
+<body>
+
+<video id="webcam" autoplay playsinline muted></video>
+<canvas id="scene"></canvas>
+<canvas id="ui-canvas"></canvas>
+<div id="vignette"></div>
+
+<header class="hud">
+  <span class="eyebrow">Gestural Field / 01</span>
+  <h1>Particle&nbsp;<em id="title-accent">Sphere</em></h1>
+</header>
+
+<button class="hud" id="toggle-bg">Webcam Background</button>
+
+<div class="hud" id="status">
+  <div class="row"><span class="dot" id="dot-hand"></span><span class="k">Hands</span><span class="v" id="v-hands">0</span></div>
+  <div class="row"><span class="dot" id="dot-finger"></span><span class="k">Fingers</span><span class="v" id="v-fingers">–</span></div>
+  <div class="row"><span class="dot" id="dot-charge"></span><span class="k">Charge</span><span class="v" id="v-charge">0%</span></div>
+</div>
+
+<div class="hud" id="hint">
+  <b>One hand</b> — move / rotate<br>
+  <b>Pinch &amp; hold</b> — charge, release to burst<br>
+  <b>Two hands</b> — spread to grow, close to shrink
+</div>
+
+<div id="permission">
+  <h2>Enable your camera</h2>
+  <p>This page tracks your hand locally in the browser to drive the particle field. Nothing is recorded or sent anywhere.</p>
+  <button id="grant">Start</button>
+  <p class="err" id="err-msg"></p>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+
+<script>
+(function(){
+
+  /* ---------------------------------------------------------
+     COLOR PALETTE — mapped to finger count
+  --------------------------------------------------------- */
+  const PALETTE = [
+    { hex: 0xff5a36, name: 'ember'   }, // 0 fingers
+    { hex: 0xffb020, name: 'amber'   }, // 1
+    { hex: 0x34d399, name: 'emerald' }, // 2
+    { hex: 0x38bdf8, name: 'cyan'    }, // 3
+    { hex: 0xa78bfa, name: 'violet'  }, // 4
+    { hex: 0xf5e6c8, name: 'gold'    }  // 5
+  ];
+
+  const $ = (id) => document.getElementById(id);
+  const vHands = $('v-hands'), vFingers = $('v-fingers'), vCharge = $('v-charge');
+  const dotHand = $('dot-hand'), dotFinger = $('dot-finger'), dotCharge = $('dot-charge');
+  const titleAccent = $('title-accent');
+  const root = document.documentElement;
+
+  function setAccentColor(hex){
+    const c = '#' + hex.toString(16).padStart(6,'0');
+    root.style.setProperty('--accent-live', c);
+  }
+
+  /* ---------------------------------------------------------
+     THREE.JS SCENE
+  --------------------------------------------------------- */
+  const PARTICLE_COUNT = 3000;
+  const BASE_RADIUS = 2.1;
+
+  const canvas = $('scene');
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias:true, alpha:true });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.setClearColor(0x000000, 0);
+
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(50, window.innerWidth/window.innerHeight, 0.1, 100);
+  camera.position.set(0, 0, 7.4);
+
+  const group = new THREE.Group();
+  scene.add(group);
+
+  // soft round sprite for glowy points
+  function makeDotTexture(){
+    const size = 128;
+    const c = document.createElement('canvas');
+    c.width = c.height = size;
+    const ctx = c.getContext('2d');
+    const g = ctx.createRadialGradient(size/2, size/2, 0, size/2, size/2, size/2);
+    g.addColorStop(0, 'rgba(255,255,255,1)');
+    g.addColorStop(0.35, 'rgba(255,255,255,0.7)');
+    g.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0,0,size,size);
+    return new THREE.CanvasTexture(c);
+  }
+
+  // fibonacci sphere distribution
+  function fibonacciSphere(n, radius){
+    const pts = [];
+    const golden = Math.PI * (3 - Math.sqrt(5));
+    for (let i = 0; i < n; i++){
+      const y = 1 - (i / (n - 1)) * 2;
+      const r = Math.sqrt(Math.max(0, 1 - y*y));
+      const theta = golden * i;
+      const x = Math.cos(theta) * r;
+      const z = Math.sin(theta) * r;
+      pts.push(x*radius, y*radius, z*radius);
+    }
+    return pts;
+  }
+
+  const targets = new Float32Array(fibonacciSphere(PARTICLE_COUNT, BASE_RADIUS));
+  const positions = new Float32Array(targets); // start already formed
+  const velocities = new Float32Array(PARTICLE_COUNT * 3);
+  const colors = new Float32Array(PARTICLE_COUNT * 3);
+  const variance = new Float32Array(PARTICLE_COUNT);
+  for (let i = 0; i < PARTICLE_COUNT; i++) variance[i] = 0.72 + Math.random() * 0.56;
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+
+  const material = new THREE.PointsMaterial({
+    size: 0.052,
+    map: makeDotTexture(),
+    vertexColors: true,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    sizeAttenuation: true
+  });
+
+  const points = new THREE.Points(geometry, material);
+  group.add(points);
+
+  // faint core glow sphere for depth
+  const coreGeo = new THREE.SphereGeometry(BASE_RADIUS * 0.42, 24, 24);
+  const coreMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent:true, opacity:0.04 });
+  const core = new THREE.Mesh(coreGeo, coreMat);
+  group.add(core);
+
+  window.addEventListener('resize', () => {
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+  });
+
+  /* ---------------------------------------------------------
+     COLOR STATE
+  --------------------------------------------------------- */
+  let currentColor = new THREE.Color(PALETTE[5].hex);
+  let targetColorObj = new THREE.Color(PALETTE[5].hex);
+  setAccentColor(PALETTE[5].hex);
+
+  /* ---------------------------------------------------------
+     MOTION STATE (driven by hand tracking, read by render loop)
+  --------------------------------------------------------- */
+  const state = {
+    handCount: 0,
+    fingerCount: null,
+    groupTargetPos: new THREE.Vector3(0,0,0),
+    rotVel: { x:0, y:0 },
+    targetScale: 1,
+    charge: 0,
+    pinching: false,
+    explodeStrength: 0,   // >0 triggers explosion this frame
+    springRamp: 1,         // 0..1, how "caught" the spring is after an explosion
+    pinchScreen: null,     // {x,y} in css pixels, for ring drawing
+    lastExplodeAt: -999
+  };
+
+  let prevSingle = null; // {mx, y} mirrored-x, y for rotation delta tracking
+
+  /* ---------------------------------------------------------
+     UI CANVAS (charge ring)
+  --------------------------------------------------------- */
+  const uiCanvas = $('ui-canvas');
+  const uiCtx = uiCanvas.getContext('2d');
+  function resizeUI(){
+    uiCanvas.width = window.innerWidth * devicePixelRatio;
+    uiCanvas.height = window.innerHeight * devicePixelRatio;
+    uiCanvas.style.width = window.innerWidth + 'px';
+    uiCanvas.style.height = window.innerHeight + 'px';
+    uiCtx.setTransform(devicePixelRatio,0,0,devicePixelRatio,0,0);
+  }
+  resizeUI();
+  window.addEventListener('resize', resizeUI);
+
+  function drawRing(){
+    uiCtx.clearRect(0,0,window.innerWidth, window.innerHeight);
+    if (!state.pinchScreen) return;
+    const alpha = state.pinching ? 1 : Math.max(0, state.charge > 0 ? 0.4 : 0);
+    if (state.charge <= 0.001 && !state.pinching) return;
+
+    const { x, y } = state.pinchScreen;
+    const R = 26;
+    const hexStr = '#' + currentColor.getHexString();
+
+    uiCtx.save();
+    uiCtx.globalAlpha = 0.9;
+    uiCtx.beginPath();
+    uiCtx.arc(x, y, R, 0, Math.PI*2);
+    uiCtx.strokeStyle = 'rgba(255,255,255,0.14)';
+    uiCtx.lineWidth = 2;
+    uiCtx.stroke();
+
+    uiCtx.beginPath();
+    uiCtx.arc(x, y, R, -Math.PI/2, -Math.PI/2 + state.charge * Math.PI * 2);
+    uiCtx.strokeStyle = hexStr;
+    uiCtx.lineWidth = 3;
+    uiCtx.lineCap = 'round';
+    uiCtx.shadowColor = hexStr;
+    uiCtx.shadowBlur = 12;
+    uiCtx.stroke();
+
+    uiCtx.beginPath();
+    uiCtx.arc(x, y, 3.2, 0, Math.PI*2);
+    uiCtx.fillStyle = hexStr;
+    uiCtx.shadowBlur = 10;
+    uiCtx.fill();
+    uiCtx.restore();
+  }
+
+  /* ---------------------------------------------------------
+     HAND LANDMARK HELPERS
+  --------------------------------------------------------- */
+  function dist2(a, b){
+    const dx = a.x - b.x, dy = a.y - b.y, dz = (a.z||0) - (b.z||0);
+    return Math.sqrt(dx*dx + dy*dy + dz*dz);
+  }
+
+  function countFingers(lm){
+    let count = 0;
+    // index, middle, ring, pinky: tip above pip => extended
+    const pairs = [[8,6],[12,10],[16,14],[20,18]];
+    for (const [tip, pip] of pairs){
+      if (lm[tip].y < lm[pip].y - 0.02) count++;
+    }
+    // thumb: robust-ish, orientation-independent heuristic
+    const thumbExtended = dist2(lm[4], lm[17]) > dist2(lm[3], lm[17]) * 1.05;
+    if (thumbExtended) count++;
+    return count;
+  }
+
+  function palmCenter(lm){
+    return lm[9]; // middle finger MCP ~ palm center
+  }
+
+  /* ---------------------------------------------------------
+     MEDIAPIPE HANDS SETUP
+  --------------------------------------------------------- */
+  const videoEl = $('webcam');
+  let hands, camera_;
+
+  function onResults(results){
+    const list = results.multiHandLandmarks || [];
+    state.handCount = list.length;
+    vHands.textContent = list.length;
+    dotHand.classList.toggle('live', list.length > 0);
+
+    if (list.length === 0){
+      state.pinching = false;
+      state.pinchScreen = null;
+      state.fingerCount = null;
+      vFingers.textContent = '–';
+      dotFinger.classList.remove('live');
+      prevSingle = null;
+      state.charge = Math.max(0, state.charge - 0.06);
+      vCharge.textContent = Math.round(state.charge*100) + '%';
+      dotCharge.classList.remove('live');
+      return;
+    }
+
+    if (list.length === 1){
+      const lm = list[0];
+      const fingers = countFingers(lm);
+      state.fingerCount = fingers;
+      vFingers.textContent = fingers;
+      dotFinger.classList.add('live');
+      targetColorObj = new THREE.Color(PALETTE[Math.min(fingers,5)].hex);
+
+      const p = palmCenter(lm);
+      const mx = 1 - p.x; // mirror to match visually-mirrored webcam
+      const my = p.y;
+
+      // position target: map normalized delta from center to world offset
+      const dx = (mx - 0.5) * 9.5;
+      const dy = -(my - 0.5) * 6.5;
+      state.groupTargetPos.set(dx, dy, 0);
+
+      // rotation from movement delta
+      if (prevSingle){
+        const ddx = mx - prevSingle.mx;
+        const ddy = my - prevSingle.my;
+        state.rotVel.y += ddx * 5.2;
+        state.rotVel.x += ddy * 5.2;
+      }
+      prevSingle = { mx, my: my };
+
+      // pinch detection (scale-invariant by hand size)
+      const handScale = dist2(lm[0], lm[9]) || 0.001;
+      const pinchDist = dist2(lm[4], lm[8]) / handScale;
+      const isPinching = pinchDist < 0.55;
+
+      if (isPinching){
+        if (!state.pinching){ state.pinchStartTime = performance.now(); }
+        state.pinching = true;
+        const elapsed = (performance.now() - state.pinchStartTime) / 1100; // ~1.1s to full charge
+        state.charge = Math.min(1, elapsed);
+        dotCharge.classList.add('live');
+      } else {
+        if (state.pinching && state.charge > 0.12){
+          state.explodeStrength = 1.2 + state.charge * 3.4;
+          state.lastExplodeAt = performance.now();
+        }
+        state.pinching = false;
+        state.charge = 0;
+        dotCharge.classList.remove('live');
+      }
+      vCharge.textContent = Math.round(state.charge*100) + '%';
+
+      // pinch midpoint -> screen space for ring UI
+      const midx = (lm[4].x + lm[8].x)/2;
+      const midy = (lm[4].y + lm[8].y)/2;
+      state.pinchScreen = {
+        x: (1 - midx) * window.innerWidth,
+        y: midy * window.innerHeight
+      };
+
+    } else {
+      // two (or more) hands -> spread controls scale, no rotation/pinch
+      prevSingle = null;
+      state.pinching = false;
+      state.charge = Math.max(0, state.charge - 0.08);
+      vCharge.textContent = Math.round(state.charge*100) + '%';
+      dotCharge.classList.remove('live');
+
+      const a = palmCenter(list[0]);
+      const b = palmCenter(list[1]);
+      const d = dist2(a, b);
+      // typical spread range ~0.15 (close) to ~0.75 (wide) in normalized coords
+      const t = Math.min(1, Math.max(0, (d - 0.15) / 0.55));
+      state.targetScale = 0.55 + t * 1.55;
+
+      // average both hands to gently steer the sphere too
+      const mx = 1 - (a.x + b.x)/2;
+      const my = (a.y + b.y)/2;
+      const dx = (mx - 0.5) * 9.5;
+      const dy = -(my - 0.5) * 6.5;
+      state.groupTargetPos.set(dx, dy, 0);
+
+      // finger count with two hands: sum, capped for palette
+      const fingers = countFingers(list[0]) + countFingers(list[1]);
+      state.fingerCount = fingers;
+      vFingers.textContent = fingers;
+      dotFinger.classList.add('live');
+      targetColorObj = new THREE.Color(PALETTE[Math.min(fingers % 6, 5)].hex);
+
+      state.pinchScreen = null;
+    }
+  }
+
+  hands = new Hands({ locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}` });
+  hands.setOptions({
+    maxNumHands: 2,
+    modelComplexity: 1,
+    minDetectionConfidence: 0.62,
+    minTrackingConfidence: 0.6
+  });
+  hands.onResults(onResults);
+
+  /* ---------------------------------------------------------
+     CAMERA PERMISSION / START
+  --------------------------------------------------------- */
+  const permissionEl = $('permission');
+  const errMsg = $('err-msg');
+
+  $('grant').addEventListener('click', startCamera);
+
+  async function startCamera(){
+    errMsg.textContent = '';
+    try{
+      const stream = await navigator.mediaDevices.getUserMedia({ video: { width:640, height:480 }, audio:false });
+      videoEl.srcObject = stream;
+      await videoEl.play();
+      permissionEl.classList.add('hidden');
+
+      camera_ = new Camera(videoEl, {
+        onFrame: async () => { await hands.send({ image: videoEl }); },
+        width: 640,
+        height: 480
+      });
+      camera_.start();
+    } catch(err){
+      errMsg.textContent = 'Camera access denied or unavailable — ' + (err.message || err);
+    }
+  }
+
+  // Auto-attempt on load in case permission is already granted; otherwise the button remains.
+  navigator.mediaDevices?.getUserMedia?.({ video:true }).then(s => {
+    s.getTracks().forEach(t => t.stop());
+  }).catch(()=>{ /* leave button for explicit grant */ });
+
+  /* ---------------------------------------------------------
+     WEBCAM BACKGROUND TOGGLE
+  --------------------------------------------------------- */
+  const toggleBtn = $('toggle-bg');
+  let bgVisible = false;
+  toggleBtn.addEventListener('click', () => {
+    bgVisible = !bgVisible;
+    videoEl.classList.toggle('bg-visible', bgVisible);
+    toggleBtn.classList.toggle('active', bgVisible);
+    toggleBtn.textContent = bgVisible ? 'Hide Webcam' : 'Webcam Background';
+  });
+
+  /* ---------------------------------------------------------
+     ANIMATION LOOP
+  --------------------------------------------------------- */
+  let last = performance.now();
+
+  function animate(now){
+    requestAnimationFrame(animate);
+    let dt = (now - last) / 1000;
+    dt = Math.min(dt, 1/30);
+    last = now;
+
+    // idle slow spin when no hands
+    if (state.handCount === 0){
+      state.rotVel.y += 0.0009;
+    }
+
+    // rotation integration with damping
+    group.rotation.y += state.rotVel.y;
+    group.rotation.x += state.rotVel.x;
+    state.rotVel.x *= 0.94;
+    state.rotVel.y *= 0.94;
+    // clamp x tilt so it doesn't flip
+    group.rotation.x = Math.max(-1.1, Math.min(1.1, group.rotation.x));
+
+    // position + scale smoothing
+    group.position.lerp(state.groupTargetPos, 0.07);
+    const s = group.scale.x + (state.targetScale - group.scale.x) * 0.08;
+    group.scale.set(s, s, s);
+
+    // color smoothing (+ per-particle sparkle variance)
+    currentColor.lerp(targetColorObj, 0.045);
+    setAccentColor(currentColor.getHex());
+
+    // trigger explosion impulse
+    if (state.explodeStrength > 0){
+      const strength = state.explodeStrength;
+      for (let i = 0; i < PARTICLE_COUNT; i++){
+        const idx = i*3;
+        const px = positions[idx], py = positions[idx+1], pz = positions[idx+2];
+        let len = Math.sqrt(px*px+py*py+pz*pz) || 1;
+        const nx = px/len, ny = py/len, nz = pz/len;
+        const jitter = 0.5 + Math.random()*0.9;
+        velocities[idx]   += (nx + (Math.random()-0.5)*0.6) * strength * jitter;
+        velocities[idx+1] += (ny + (Math.random()-0.5)*0.6) * strength * jitter;
+        velocities[idx+2] += (nz + (Math.random()-0.5)*0.6) * strength * jitter;
+      }
+      state.explodeStrength = 0;
+      state.springRamp = 0; // release the spring momentarily
+    }
+
+    // spring gradually "catches" particles again after an explosion
+    const sinceExplode = (now - state.lastExplodeAt) / 1000;
+    const rampTarget = sinceExplode > 0.18 ? 1 : 0;
+    state.springRamp += (rampTarget - state.springRamp) * 0.06;
+
+    const springK = 7.5 * Math.max(0.05, state.springRamp);
+    const damping = 0.9;
+
+    for (let i = 0; i < PARTICLE_COUNT; i++){
+      const idx = i*3;
+      const tx = targets[idx], ty = targets[idx+1], tz = targets[idx+2];
+      let px = positions[idx], py = positions[idx+1], pz = positions[idx+2];
+      let vx = velocities[idx], vy = velocities[idx+1], vz = velocities[idx+2];
+
+      vx += (tx - px) * springK * dt;
+      vy += (ty - py) * springK * dt;
+      vz += (tz - pz) * springK * dt;
+
+      vx *= damping; vy *= damping; vz *= damping;
+
+      px += vx * dt; py += vy * dt; pz += vz * dt;
+
+      positions[idx] = px; positions[idx+1] = py; positions[idx+2] = pz;
+      velocities[idx] = vx; velocities[idx+1] = vy; velocities[idx+2] = vz;
+
+      const v = variance[i];
+      colors[idx]   = currentColor.r * v;
+      colors[idx+1] = currentColor.g * v;
+      colors[idx+2] = currentColor.b * v;
+    }
+
+    geometry.attributes.position.needsUpdate = true;
+    geometry.attributes.color.needsUpdate = true;
+
+    core.material.color.copy(currentColor);
+
+    drawRing();
+    renderer.render(scene, camera);
+  }
+  requestAnimationFrame(animate);
+
+})();
+</script>
+</body>
+</html>
